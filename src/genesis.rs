@@ -88,20 +88,24 @@ pub fn credentials(
     )?)
 }
 
-/// Stores the two anchor blocks and returns the tip Amaru starts from.
+/// Stores four epoch-boundary blocks and returns the epoch-4 tip plus the
+/// first three blocks packaged into Floe's snapshot archives.
 pub fn chain(
     dir: &Path,
     globals: &GlobalParameters,
     era: &EraHistory,
     protocol: &ProtocolParameters,
     credentials: &InProcessCredentials,
-) -> anyhow::Result<Point> {
+) -> anyhow::Result<(Point, Vec<(Point, Vec<u8>)>)> {
     let start = start_slot(globals);
     let store = RocksDBStore::create(RocksDbConfig::new(dir.to_path_buf()))?;
     let issuer = credentials.issuer_fields();
     let mut previous = None;
     let nonce = Nonce::from([9u8; 32]);
-    for (height, slot) in [start - 2, start - 1].into_iter().enumerate() {
+    let mut packaged_blocks = Vec::new();
+    let epoch_length = globals.epoch_length();
+    for (height, epoch) in (1..=4).enumerate() {
+        let slot = epoch * epoch_length - 1;
         let slot = Slot::from(slot);
         let (body, _) = BlockBodyBuilder::default().finalize()?;
         let commitment = body.commitment();
@@ -123,7 +127,11 @@ pub fn chain(
             credentials.sign(KesPeriod::from(0), &kes_message(&fields))?,
         );
         let hash = header.hash();
-        store.store_block(&hash, &body.try_into_block(&header, era)?)?;
+        let block = body.try_into_block(&header, era)?;
+        store.store_block(&hash, &block)?;
+        if epoch <= 3 {
+            packaged_blocks.push((header.point(), block.to_vec()));
+        }
         if height == 0 {
             store.store_header(&header)?;
             store.set_anchor_point(&header.point())?;
@@ -149,7 +157,7 @@ pub fn chain(
         anchor.slot_or_default() == Slot::from(start - 1),
         "seed chain tip was not stored"
     );
-    Ok(anchor)
+    Ok((anchor, packaged_blocks))
 }
 
 /// The ledger at `anchor`: protocol parameters, the pool and its stake, and `outputs`.

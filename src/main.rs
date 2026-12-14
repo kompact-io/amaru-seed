@@ -7,6 +7,7 @@
 //!   profile.json                  the node's global parameters, the protocol parameters a
 //!                                 client builds transactions with, the anchor, and the
 //!                                 genesis output
+//!   snapshots/testnet_42/*.tar.zst bootstrap-shaped snapshots for the synthetic devnet
 //!
 //! Chain-specific: network magic 42, Conway, 1 s slots, active slot coefficient 1/2, k = 10.
 //! The chain is anchored so it starts now, and Amaru can only forge on it for a while:
@@ -69,7 +70,16 @@ fn seed(cli: Cli) -> anyhow::Result<()> {
     let ledger_dir = cli.out.join("amaru-ledger");
     let era_file = cli.out.join("era-history.json");
     let profile_file = cli.out.join("profile.json");
-    for path in [&chain_dir, &ledger_dir, &era_file, &profile_file] {
+    let tvar_file = cli.out.join("tables").join("tvar");
+    let snapshots_dir = cli.out.join("snapshots").join(format!("testnet_{MAGIC}"));
+    for path in [
+        &chain_dir,
+        &ledger_dir,
+        &era_file,
+        &profile_file,
+        &tvar_file,
+        &snapshots_dir,
+    ] {
         ensure!(!path.exists(), "refusing to overwrite {}", path.display());
     }
     fs::create_dir_all(&cli.out)?;
@@ -82,7 +92,8 @@ fn seed(cli: Cli) -> anyhow::Result<()> {
         _ => protocol_version::DEFAULT,
     };
     let credentials = genesis::credentials(&cli.pool, &globals, &protocol)?;
-    let anchor = genesis::chain(&chain_dir, &globals, &era, &protocol, &credentials)?;
+    let (anchor, snapshot_blocks) =
+        genesis::chain(&chain_dir, &globals, &era, &protocol, &credentials)?;
 
     ensure!(cli.lovelace > 0, "--lovelace must be positive");
     // Output 0 of a transaction no block contains.
@@ -139,8 +150,147 @@ fn seed(cli: Cli) -> anyhow::Result<()> {
             },
         }),
     )?;
+    let tvar = floe_tvar(&tx_id, &cli.address, cli.lovelace)?;
+    use std::io::Write;
+    fs::create_dir_all(tvar_file.parent().unwrap())?;
+    File::create(&tvar_file)?.write_all(&tvar)?;
+    for (point, block) in snapshot_blocks {
+        println!(
+            "{}",
+            write_snapshot_archive(&snapshots_dir, &point, &tvar, &block)?.display()
+        );
+    }
     println!("{}", profile_file.display());
     Ok(())
+}
+
+/// Write Floe's coin-only UTxO table: CBOR array(1) containing a map from the
+/// 34-byte transaction-id/output-index key to a MemPack-encoded output.
+fn floe_tvar(
+    tx_id: &amaru_kernel::Hash<32>,
+    address: &Address,
+    lovelace: u64,
+) -> anyhow::Result<Vec<u8>> {
+    let Address::Shelley(address) = address else {
+        anyhow::bail!("Floe snapshot output requires a Shelley address");
+    };
+    let mut bytes = Vec::new();
+    cbor_head(&mut bytes, 4, 1);
+    cbor_head(&mut bytes, 5, 1);
+    cbor_head(&mut bytes, 2, 34);
+    bytes.extend_from_slice(tx_id.as_ref());
+    bytes.extend_from_slice(&0u16.to_be_bytes());
+    let raw_address = address.to_vec();
+    let mut value = Vec::new();
+    value.push(0); // uncompressed address
+    varuint(&mut value, raw_address.len() as u64);
+    value.extend_from_slice(&raw_address);
+    value.push(0); // coin-only value
+    varuint(&mut value, lovelace);
+    cbor_head(&mut bytes, 2, value.len() as u64);
+    bytes.extend_from_slice(&value);
+
+    Ok(bytes)
+}
+
+fn write_snapshot_archive(
+    dir: &std::path::Path,
+    point: &amaru_kernel::Point,
+    tvar: &[u8],
+    block: &[u8],
+) -> anyhow::Result<std::path::PathBuf> {
+    use std::io::Write;
+
+    fs::create_dir_all(dir)?;
+    let point = point.to_network_point().to_string();
+    let archive_path = dir.join(format!("{point}.tar.zst"));
+    let file = File::options()
+        .write(true)
+        .create_new(true)
+        .open(&archive_path)?;
+    let encoder = zstd::Encoder::new(file, 0)?;
+    let mut tar = tar::Builder::new(encoder);
+    let root = std::path::PathBuf::from(&point);
+
+    append_tar_directory(&mut tar, &root)?;
+    append_tar_directory(&mut tar, &root.join("tables"))?;
+    append_tar_bytes(&mut tar, &root.join("tables/tvar"), tvar)?;
+    append_tar_bytes(
+        &mut tar,
+        &root.join("bootstrap.blocks.json"),
+        &serde_json::to_vec(&[hex::encode(block)])?,
+    )?;
+    tar.into_inner()?.finish()?.flush()?;
+    Ok(archive_path)
+}
+
+fn append_tar_directory<W: std::io::Write>(
+    tar: &mut tar::Builder<W>,
+    path: &std::path::Path,
+) -> anyhow::Result<()> {
+    let mut header = tar::Header::new_gnu();
+    header.set_entry_type(tar::EntryType::Directory);
+    header.set_mode(0o755);
+    header.set_size(0);
+    header.set_mtime(0);
+    header.set_uid(0);
+    header.set_gid(0);
+    header.set_cksum();
+    tar.append_data(&mut header, path, std::io::empty())?;
+    Ok(())
+}
+
+fn append_tar_bytes<W: std::io::Write>(
+    tar: &mut tar::Builder<W>,
+    path: &std::path::Path,
+    bytes: &[u8],
+) -> anyhow::Result<()> {
+    let mut header = tar::Header::new_gnu();
+    header.set_entry_type(tar::EntryType::Regular);
+    header.set_mode(0o644);
+    header.set_size(bytes.len() as u64);
+    header.set_mtime(0);
+    header.set_uid(0);
+    header.set_gid(0);
+    header.set_cksum();
+    tar.append_data(&mut header, path, bytes)?;
+    Ok(())
+}
+
+fn cbor_head(out: &mut Vec<u8>, major: u8, value: u64) {
+    let initial = major << 5;
+    match value {
+        0..=23 => out.push(initial | value as u8),
+        24..=0xff => out.extend_from_slice(&[initial | 24, value as u8]),
+        0x100..=0xffff => {
+            out.push(initial | 25);
+            out.extend_from_slice(&(value as u16).to_be_bytes());
+        }
+        0x1_0000..=0xffff_ffff => {
+            out.push(initial | 26);
+            out.extend_from_slice(&(value as u32).to_be_bytes());
+        }
+        _ => {
+            out.push(initial | 27);
+            out.extend_from_slice(&value.to_be_bytes());
+        }
+    }
+}
+
+fn varuint(out: &mut Vec<u8>, mut value: u64) {
+    let mut groups = [0u8; 10];
+    let mut len = 0;
+    loop {
+        groups[len] = (value & 0x7f) as u8;
+        len += 1;
+        value >>= 7;
+        if value == 0 {
+            break;
+        }
+    }
+    for i in (0..len).rev() {
+        out.push(groups[i] | if i > 0 { 0x80 } else { 0 });
+    }
 }
 
 /// The ledger view a client builds transactions against. Exported whole, including ordered
