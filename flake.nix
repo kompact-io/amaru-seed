@@ -49,6 +49,10 @@
 
         devShells.default = craneLib.devShell {
           checks = self.checks.${system};
+          # jemalloc 5.3's configure probes use -Werror and fail when Nix's
+          # _FORTIFY_SOURCE warning is emitted by debug (-O0) builds.
+          NIX_HARDENING_ENABLE = "";
+          LIBCLANG_PATH = "${pkgs.llvmPackages.libclang.lib}/lib";
           packages = [
             pkgs.rust-analyzer
             pkgs.cargo-release
