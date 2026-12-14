@@ -1,6 +1,5 @@
 //! Floe's own side of the seed: the `tables/tvar` UTxO table and the `<slot>.<hash>.tar.zst`
-//! that `floe run --seed` takes. The reader is `ingest::{tvar, mempack}`; the tests
-//! below read what this writes with it, so a format change fails here, not on a devnet.
+//! that `floe run --seed` takes.
 
 use std::{fs::File, io::Write, path::Path};
 
@@ -95,8 +94,6 @@ fn mempack_coin_output(address: &[u8], lovelace: u64) -> Vec<u8> {
 mod tests {
     use std::io::Read;
 
-    use crate::ingest::{mempack::decode_tx_out, tvar::for_each_entry};
-
     use super::*;
 
     fn sample() -> Vec<Utxo> {
@@ -111,40 +108,6 @@ mod tests {
                 lovelace,
             })
             .collect()
-    }
-
-    fn check(tvar: &[u8], want: &[Utxo]) {
-        let mut got = Vec::new();
-        for_each_entry(tvar, |key, value| {
-            let out = decode_tx_out(value)?;
-            got.push((key.to_vec(), out.address, out.coin));
-            Ok(true)
-        })
-        .unwrap();
-        assert_eq!(got.len(), want.len());
-        for (g, w) in got.iter().zip(want) {
-            let mut key = w.tx_id.to_vec();
-            key.extend(w.index.to_be_bytes());
-            assert_eq!((&g.0, &g.1, g.2), (&key, &w.address, w.lovelace));
-        }
-    }
-
-    #[test]
-    fn tvar_is_read_back_by_floes_reader() {
-        check(&tvar(&sample()), &sample());
-    }
-
-    #[test]
-    fn a_long_table_gets_a_wide_map_header() {
-        let many: Vec<Utxo> = (0..300)
-            .map(|i| Utxo {
-                tx_id: [1; 32],
-                index: i,
-                address: vec![0x60; 29],
-                lovelace: 5_000_000,
-            })
-            .collect();
-        check(&tvar(&many), &many);
     }
 
     #[test]

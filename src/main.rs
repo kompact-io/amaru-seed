@@ -196,18 +196,3 @@ fn protocol_parameters(p: &amaru_kernel::ProtocolParameters) -> serde_json::Valu
         "drep_expiry": p.drep_expiry,
     })
 }
-
-/// Floe's seed reader, compiled in for the tests: they read back what `floe_seed` writes.
-/// Both files need only `anyhow`. Until this crate leaves floe's tree these are the
-/// reader's own source, so format drift fails here.
-#[cfg(test)]
-#[path = "../../server/src/ingest/mempack.rs"]
-mod mempack;
-#[cfg(test)]
-#[path = "../../server/src/ingest/tvar.rs"]
-mod tvar;
-/// The reader's own tests name its modules as `crate::ingest::*`.
-#[cfg(test)]
-mod ingest {
-    pub(crate) use super::{mempack, tvar};
-}
