@@ -86,8 +86,8 @@
                     -f "$AMARU_SEED_OUT/era-history.json" &&
                     -f "$AMARU_SEED_OUT/tables/tvar" &&
                     -n "$(find "$snapshots" -maxdepth 1 -name '*.tar.zst' -print -quit 2>/dev/null)" ]]; then
-                echo "Reusing existing devnet seed in $AMARU_SEED_OUT"
-                exit 0
+                echo "Found an existing devnet seed in $AMARU_SEED_OUT; use a fresh output directory for each run" >&2
+                exit 1
               fi
               echo "Found an incomplete devnet seed in $AMARU_SEED_OUT; refusing to overwrite it" >&2
               exit 1
@@ -189,11 +189,13 @@
             until ${pkgs.bash}/bin/bash -c 'echo > /dev/tcp/127.0.0.1/3001' 2>/dev/null; do
               sleep 0.2
             done
-            archive="$(
-              find "$AMARU_SEED_OUT/snapshots/testnet_42" -maxdepth 1 -name '*.tar.zst' -print |
+            snapshot_dir="$AMARU_SEED_OUT/snapshots/testnet_42"
+            archive_name="$(
+              find "$snapshot_dir" -maxdepth 1 -name '*.tar.zst' -printf '%f\n' |
                 sort -t. -k1,1n | tail -n 1
             )"
-            test -n "$archive" || { echo "no devnet snapshot archives found" >&2; exit 1; }
+            test -n "$archive_name" || { echo "no devnet snapshot archives found" >&2; exit 1; }
+            archive="$snapshot_dir/$archive_name"
             exec ${floe}/bin/floe run \
               --magic 42 \
               --db "$AMARU_SEED_OUT/floe.sqlite" \
