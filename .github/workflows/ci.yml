@@ -31,12 +31,12 @@ jobs:
       - name: Build release binary
         run: |
           cargo build --locked --release
-          install -D target/release/amauru-seed dist/floe-devnet-seed-linux-x86_64
+          install -D target/release/amaru-seed dist/amaru-seed-linux-x86_64
       - name: Upload release binary
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/floe-devnet-seed-linux-x86_64
+          files: dist/amaru-seed-linux-x86_64
 
   nix:
     name: Nix build

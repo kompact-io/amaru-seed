@@ -1,10 +1,9 @@
-//! `floe-devnet-seed`: the genesis of a private Amaru + Floe devnet.
+//! `amaru-seed`: the genesis of a private Amaru devnet.
 //!
 //! Given a pool's operator keys (from `amaru pool ...`) and one address, writes into `--out`:
 //!
 //!   amaru-chain/, amaru-ledger/   what `amaru node run --db-chain --db-ledger` starts from
 //!   era-history.json              `amaru node run --era-history`
-//!   <slot>.<hash>.tar.zst         `floe run --seed`
 //!   profile.json                  the node's global parameters, the protocol parameters a
 //!                                 client builds transactions with, the anchor, and the
 //!                                 genesis output
@@ -13,7 +12,6 @@
 //! The chain is anchored so it starts now, and Amaru can only forge on it for a while:
 //! seed a fresh one for each run.
 
-mod floe_seed;
 mod genesis;
 
 use std::{
@@ -33,7 +31,7 @@ use serde_json::json;
 const MAGIC: u32 = 42;
 
 #[derive(Parser)]
-#[command(version, about = "Write the genesis of a private Amaru + Floe devnet")]
+#[command(version, about = "Write the genesis of a private Amaru devnet")]
 struct Cli {
     /// Directory holding the pool's `kes.skey`, `vrf.skey`, `opcert.cert` and `stake.vkey`.
     #[arg(long)]
@@ -89,12 +87,6 @@ fn seed(cli: Cli) -> anyhow::Result<()> {
     ensure!(cli.lovelace > 0, "--lovelace must be positive");
     // Output 0 of a transaction no block contains.
     let tx_id = Hasher::<256>::hash(anchor.hash().as_ref());
-    let utxo = floe_seed::Utxo {
-        tx_id: *tx_id,
-        index: 0,
-        address: cli.address.to_vec(),
-        lovelace: cli.lovelace,
-    };
     let ledger_outputs = vec![(
         TransactionInput {
             transaction_id: tx_id,
@@ -125,10 +117,6 @@ fn seed(cli: Cli) -> anyhow::Result<()> {
         .context("system clock cannot anchor the devnet seed")?;
 
     let anchor_slot = u64::from(anchor.slot_or_default());
-    let archive = cli
-        .out
-        .join(format!("{anchor_slot}.{}.tar.zst", anchor.hash()));
-    floe_seed::write_archive(&archive, &floe_seed::tvar(&[utxo]))?;
     serde_json::to_writer_pretty(File::create(&era_file)?, &era)?;
     serde_json::to_writer_pretty(
         File::create(&profile_file)?,
@@ -151,7 +139,7 @@ fn seed(cli: Cli) -> anyhow::Result<()> {
             },
         }),
     )?;
-    println!("{}", archive.display());
+    println!("{}", profile_file.display());
     Ok(())
 }
 

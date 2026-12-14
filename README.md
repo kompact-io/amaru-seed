@@ -1,4 +1,4 @@
-# amaru-devnet-seed
+# amaru-seed
 
 Writes the genesis of a private Amaru chain, so a client can test against a
 network it controls, with a funded wallet, and without a faucet.
@@ -28,7 +28,7 @@ amaru pool create --network testnet_42 \
 # prints the payment address; also make kes.skey, vrf.skey, opcert.cert
 # (`amaru pool kes|vrf|cert create`) in pool/
 
-amaru-devnet-seed --pool pool --out state --address addr_test1...
+amaru-seed --pool pool --out state --address addr_test1...
 ```
 
 `state/` then holds `amaru-chain/`, `amaru-ledger/`, `era-history.json` and `profile.json`.

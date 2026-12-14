@@ -88,7 +88,7 @@ pub fn credentials(
     )?)
 }
 
-/// Stores the two anchor blocks and returns the second, the tip Floe and Amaru start from.
+/// Stores the two anchor blocks and returns the tip Amaru starts from.
 pub fn chain(
     dir: &Path,
     globals: &GlobalParameters,
